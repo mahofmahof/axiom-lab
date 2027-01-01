@@ -55,6 +55,12 @@ body {
   z-index: 20;
 }
 
+.brand-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .brand {
   display: flex;
   align-items: baseline;
@@ -73,6 +79,40 @@ body {
 .brand-sub {
   font-size: 0.85rem;
   color: var(--ink-muted);
+}
+
+.brand-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cap-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  padding-right: 6px;
+}
+
+.cap-strip span:not(:last-child)::after {
+  content: '|';
+  margin-left: 10px;
+  color: var(--border-strong);
+}
+
+@media (max-width: 1120px) {
+  .cap-strip {
+    display: none;
+  }
 }
 
 .status-pill {

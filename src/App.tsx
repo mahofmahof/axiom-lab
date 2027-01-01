@@ -199,13 +199,37 @@ export const App: React.FC = () => {
   return (
     <div>
       <header className="topbar">
-        <div className="brand">
-          <h1 className="brand-name">AxiomLab</h1>
-          <span className="brand-sub">Interactive scientific claim &amp; counterexample bench</span>
+        <div className="brand-stack">
+          <div className="brand">
+            <h1 className="brand-name">AxiomLab</h1>
+            <span className="brand-sub">Interactive scientific claim &amp; counterexample bench</span>
+          </div>
+          <p className="brand-desc">
+            Decompose hypotheses into atomic subclaims, run live Python verification in Gemini, sweep bifurcation
+            regimes, and repair refuted theorems.
+          </p>
         </div>
-        <div className="status-pill">
-          <span className={`status-dot ${apiReady === false ? 'offline' : ''}`} />
-          <span>{apiReady === null ? 'Checking Gemini API…' : apiReady ? 'Gemini API live' : 'API key missing'}</span>
+        <div className="topbar-right">
+          <div className="cap-strip" title="Active runtime Gemini API capabilities">
+            <span>Code Execution</span>
+            <span>Search Grounding</span>
+            <span>Multimodal Vision</span>
+            <span>TTS</span>
+          </div>
+          <a
+            href="https://github.com/mahofmahof/axiom-lab"
+            target="_blank"
+            rel="noreferrer"
+            className="secondary-btn"
+            style={{ padding: '5px 10px', fontSize: '0.78rem', textDecoration: 'none' }}
+          >
+            <ExternalLink size={13} />
+            <span>GitHub</span>
+          </a>
+          <div className="status-pill">
+            <span className={`status-dot ${apiReady === false ? 'offline' : ''}`} />
+            <span>{apiReady === null ? 'Checking Gemini API…' : apiReady ? 'Gemini API live' : 'API key missing'}</span>
+          </div>
         </div>
       </header>
 
