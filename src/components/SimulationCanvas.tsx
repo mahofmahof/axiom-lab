@@ -30,9 +30,16 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [seriesCache, setSeriesCache] = useState<{ xs: number[]; ys: number[] }>({ xs: [], ys: [] });
+  const [viewMode, setViewMode] = useState<'trajectory' | 'bifurcation'>('trajectory');
 
   const paramKeys = spec.parameters.map((p) => p.key);
   const isDiscrete = spec.mode === 'discrete_map';
+  const canSweep = isDiscrete && spec.parameters.length > 0;
+  const activeSweep = canSweep && viewMode === 'bifurcation';
+
+  useEffect(() => {
+    setViewMode('trajectory');
+  }, [spec.primaryExpr, spec.mode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -60,8 +67,109 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     ctx.fillRect(0, 0, W, H);
 
     const evalPrimary = compileSafeEvaluator(spec.primaryExpr, paramKeys);
-    const evalSecondary = spec.secondaryExpr ? compileSafeEvaluator(spec.secondaryExpr, paramKeys) : null;
+    if (!evalPrimary) return;
 
+    // BIFURCATION SWEEP MODE
+    if (activeSweep) {
+      const sweepParam = spec.parameters[0];
+      const pMin = sweepParam.min;
+      const pMax = sweepParam.max;
+      const samples = 280;
+      const pts: Array<{ p: number; y: number }> = [];
+      let yMin = Infinity;
+      let yMax = -Infinity;
+
+      for (let i = 0; i <= samples; i++) {
+        const pv = pMin + ((pMax - pMin) * i) / samples;
+        const localP = { ...params, [sweepParam.key]: pv };
+        let curr = Number.isFinite(spec.initialX) ? (spec.initialX as number) : 0.2;
+        for (let b = 0; b < 70; b++) {
+          curr = evalPrimary(curr, localP);
+          if (!Number.isFinite(curr) || Math.abs(curr) > 1e4) break;
+        }
+        for (let k = 0; k < 42; k++) {
+          curr = evalPrimary(curr, localP);
+          if (!Number.isFinite(curr) || Math.abs(curr) > 1e4) break;
+          pts.push({ p: pv, y: curr });
+          yMin = Math.min(yMin, curr);
+          yMax = Math.max(yMax, curr);
+        }
+      }
+
+      if (!Number.isFinite(yMin) || !Number.isFinite(yMax) || yMin === yMax) {
+        yMin = 0;
+        yMax = 1;
+      } else {
+        const m = (yMax - yMin) * 0.1;
+        yMin -= m;
+        yMax += m;
+      }
+
+      const toPxX = (v: number) => padL + ((v - pMin) / (pMax - pMin)) * plotW;
+      const toPxY = (y: number) => padT + plotH - ((y - yMin) / (yMax - yMin)) * plotH;
+
+      // Grid
+      ctx.strokeStyle = '#e5e9f0';
+      ctx.lineWidth = 1;
+      ctx.font = '11px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#6b7280';
+      for (let g = 0; g <= 4; g++) {
+        const gy = padT + (plotH * g) / 4;
+        ctx.beginPath();
+        ctx.moveTo(padL, gy);
+        ctx.lineTo(W - padR, gy);
+        ctx.stroke();
+        ctx.textAlign = 'right';
+        ctx.fillText((yMax - ((yMax - yMin) * g) / 4).toFixed(2), padL - 8, gy + 4);
+      }
+      for (let g = 0; g <= 5; g++) {
+        const gx = padL + (plotW * g) / 5;
+        ctx.beginPath();
+        ctx.moveTo(gx, padT);
+        ctx.lineTo(gx, H - padB);
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillText((pMin + ((pMax - pMin) * g) / 5).toFixed(2), gx, H - padB + 16);
+      }
+
+      // Axis labels
+      ctx.fillStyle = '#374151';
+      ctx.font = '12px "IBM Plex Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${sweepParam.label} (${sweepParam.key})`, padL + plotW / 2, H - 8);
+      ctx.save();
+      ctx.translate(15, padT + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText('Attractor x*', 0, 0);
+      ctx.restore();
+
+      // Draw attractor dots
+      ctx.fillStyle = 'rgba(29, 78, 216, 0.45)';
+      for (const pt of pts) {
+        ctx.fillRect(toPxX(pt.p), toPxY(pt.y), 1.6, 1.6);
+      }
+
+      // Current slider vertical marker
+      const curVal = params[sweepParam.key] ?? sweepParam.defaultValue;
+      const cx = toPxX(curVal);
+      ctx.strokeStyle = '#be123c';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, H - padB);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#be123c';
+      ctx.font = '500 11px "IBM Plex Mono", monospace';
+      ctx.textAlign = cx > W - 110 ? 'right' : 'left';
+      ctx.fillText(`${sweepParam.key} = ${curVal.toFixed(2)}`, cx + (cx > W - 110 ? -6 : 6), padT + 14);
+      setSeriesCache({ xs: [], ys: [] });
+      return;
+    }
+
+    // STANDARD TRAJECTORY OR CONTINUOUS CURVE MODE
+    const evalSecondary = spec.secondaryExpr ? compileSafeEvaluator(spec.secondaryExpr, paramKeys) : null;
     let xMin = spec.xRange[0] < spec.xRange[1] ? spec.xRange[0] : 0;
     let xMax = spec.xRange[0] < spec.xRange[1] ? spec.xRange[1] : 10;
     const xs: number[] = [];
@@ -70,7 +178,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     let yMin = Infinity;
     let yMax = -Infinity;
 
-    if (isDiscrete && evalPrimary) {
+    if (isDiscrete) {
       const totalSteps = spec.steps ?? 50;
       xMin = 0;
       xMax = totalSteps;
@@ -91,7 +199,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       for (let i = 0; i <= N; i++) {
         const x = xMin + ((xMax - xMin) * i) / N;
         xs.push(x);
-        const y1 = evalPrimary ? evalPrimary(x, params) : NaN;
+        const y1 = evalPrimary(x, params);
         const y2 = evalSecondary ? evalSecondary(x, params) : NaN;
         ys1.push(y1);
         ys2.push(y2);
@@ -159,7 +267,6 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.setLineDash([]);
     }
 
-    // Axis labels
     ctx.fillStyle = '#374151';
     ctx.font = '12px "IBM Plex Sans", sans-serif';
     ctx.textAlign = 'center';
@@ -170,7 +277,6 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     ctx.fillText(isDiscrete ? 'State x_n' : spec.yLabel, 0, 0);
     ctx.restore();
 
-    // Secondary curve
     if (!isDiscrete && evalSecondary) {
       ctx.strokeStyle = '#b45309';
       ctx.lineWidth = 1.75;
@@ -195,7 +301,6 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.setLineDash([]);
     }
 
-    // Primary curve / trajectory
     ctx.strokeStyle = '#1d4ed8';
     ctx.lineWidth = isDiscrete ? 2.0 : 2.4;
     ctx.beginPath();
@@ -216,7 +321,6 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     }
     ctx.stroke();
 
-    // Plot discrete points for iterative maps
     if (isDiscrete) {
       ctx.fillStyle = '#1d4ed8';
       for (let i = 0; i < xs.length; i++) {
@@ -227,8 +331,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       }
     }
 
-    // Highlight critical point for continuous curves
-    if (!isDiscrete && typeof spec.highlightX === 'number' && spec.highlightX >= xMin && spec.highlightX <= xMax && evalPrimary) {
+    if (!isDiscrete && typeof spec.highlightX === 'number' && spec.highlightX >= xMin && spec.highlightX <= xMax) {
       const hy = evalPrimary(spec.highlightX, params);
       if (Number.isFinite(hy)) {
         const hxPx = toPxX(spec.highlightX);
@@ -254,7 +357,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
         }
       }
     }
-  }, [spec, params, isDiscrete]);
+  }, [spec, params, isDiscrete, activeSweep]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -281,14 +384,34 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
           <h2 className="canvas-title">{spec.title}</h2>
           <p className="canvas-sub">{spec.subtitle}</p>
         </div>
-        <div className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-          {isDiscrete ? `x_{n+1} = ${spec.primaryExpr}` : `f(x) = ${spec.primaryExpr}`}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+          <div className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+            {isDiscrete ? `x_{n+1} = ${spec.primaryExpr}` : `f(x) = ${spec.primaryExpr}`}
+          </div>
+          {canSweep && (
+            <div className="seg-toggle">
+              <button
+                type="button"
+                className={viewMode === 'trajectory' ? 'active' : ''}
+                onClick={() => setViewMode('trajectory')}
+              >
+                Trajectory
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'bifurcation' ? 'active' : ''}
+                onClick={() => setViewMode('bifurcation')}
+              >
+                Bifurcation sweep
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="canvas-frame">
         <canvas ref={canvasRef} onMouseMove={handleMouseMove} onMouseLeave={() => setHoverPoint(null)} />
-        {hoverPoint && (
+        {hoverPoint && !activeSweep && (
           <div className="readout-chip">
             {isDiscrete ? `n = ${Math.round(hoverPoint.x)}` : `x = ${hoverPoint.x.toFixed(3)}`} &nbsp;|&nbsp; y = {hoverPoint.y.toFixed(4)}
           </div>

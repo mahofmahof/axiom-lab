@@ -11,10 +11,15 @@ import {
   Upload,
   ExternalLink,
   X,
+  PenTool,
+  Wrench,
+  Download,
 } from 'lucide-react';
 import type { VerificationResult, VerdictStatus, AttachmentPayload } from '../server/types';
 import { CLAIM_PRESETS } from './presets';
 import { SimulationCanvas } from './components/SimulationCanvas';
+import { EquationSketchpad } from './components/EquationSketchpad';
+import { downloadJupyterNotebook } from './utils/exportNotebook';
 
 function verdictLabel(v: VerdictStatus): string {
   if (v === 'verified') return 'Verified';
@@ -51,12 +56,15 @@ function pcmBase64ToWavUrl(base64: string, sampleRate = 24000): string {
 export const App: React.FC = () => {
   const [claim, setClaim] = useState(CLAIM_PRESETS[0].claim);
   const [attachment, setAttachment] = useState<AttachmentPayload | null>(null);
+  const [showSketch, setShowSketch] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VerificationResult | null>(null);
   const [params, setParams] = useState<Record<string, number>>({});
   const [regimeLoading, setRegimeLoading] = useState(false);
   const [regimeInsight, setRegimeInsight] = useState<{ regime: string; insight: string } | null>(null);
+  const [repairLoading, setRepairLoading] = useState(false);
+  const [repaired, setRepaired] = useState<{ repairedClaim: string; rationale: string } | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const [apiReady, setApiReady] = useState<boolean | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,6 +106,7 @@ export const App: React.FC = () => {
     setLoading(true);
     setError(null);
     setRegimeInsight(null);
+    setRepaired(null);
     try {
       const res = await fetch('/api/verify', {
         method: 'POST',
@@ -116,6 +125,29 @@ export const App: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Unexpected error.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRepairClaim = async () => {
+    if (!result) return;
+    setRepairLoading(true);
+    try {
+      const res = await fetch('/api/repair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          claim: result.claim,
+          counterexample: result.counterexampleSummary || '',
+          summary: result.summary,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Repair failed.');
+      setRepaired({ repairedClaim: data.repairedClaim, rationale: data.rationale });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Repair failed.');
+    } finally {
+      setRepairLoading(false);
     }
   };
 
@@ -201,7 +233,11 @@ export const App: React.FC = () => {
               />
               <button type="button" className="secondary-btn" onClick={() => fileInputRef.current?.click()}>
                 <Upload size={14} />
-                <span>Attach equation image or PDF</span>
+                <span>Attach image / PDF</span>
+              </button>
+              <button type="button" className="secondary-btn" onClick={() => setShowSketch((v) => !v)}>
+                <PenTool size={14} />
+                <span>Draw equation</span>
               </button>
               {attachment && (
                 <span className="attachment-chip">
@@ -212,6 +248,13 @@ export const App: React.FC = () => {
                 </span>
               )}
             </div>
+
+            {showSketch && (
+              <EquationSketchpad
+                onCapture={(b64) => setAttachment({ mimeType: 'image/png', data: b64, name: 'handwritten-equation.png' })}
+                onClose={() => setShowSketch(false)}
+              />
+            )}
 
             <div className="preset-row">
               {CLAIM_PRESETS.map((p) => (
@@ -237,10 +280,16 @@ export const App: React.FC = () => {
               </button>
 
               {result && (
-                <button type="button" className="secondary-btn" disabled={speaking} onClick={handleSpeak}>
-                  <Volume2 size={15} />
-                  <span>{speaking ? 'Speaking…' : 'Listen to verdict'}</span>
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="secondary-btn" disabled={speaking} onClick={handleSpeak}>
+                    <Volume2 size={15} />
+                    <span>{speaking ? 'Speaking…' : 'Listen'}</span>
+                  </button>
+                  <button type="button" className="secondary-btn" onClick={() => downloadJupyterNotebook(result)}>
+                    <Download size={15} />
+                    <span>.ipynb</span>
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -261,6 +310,39 @@ export const App: React.FC = () => {
                 {result.counterexampleSummary && (
                   <div className="counterexample-box">
                     <strong>Counterexample / boundary:</strong> {result.counterexampleSummary}
+                  </div>
+                )}
+
+                {result.overallVerdict !== 'verified' && (
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="secondary-btn" disabled={repairLoading} onClick={handleRepairClaim}>
+                      <Wrench size={14} />
+                      <span>{repairLoading ? 'Drafting repaired theorem…' : 'Propose repaired theorem'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {repaired && (
+                  <div className="repair-box">
+                    <div className="repair-title">Repaired theorem</div>
+                    <p className="font-serif" style={{ margin: '4px 0 6px', fontSize: '0.98rem' }}>
+                      {repaired.repairedClaim}
+                    </p>
+                    <p style={{ margin: '0 0 8px', fontSize: '0.82rem', color: 'var(--ink-secondary)' }}>
+                      {repaired.rationale}
+                    </p>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                      onClick={() => {
+                        setClaim(repaired.repairedClaim);
+                        setAttachment(null);
+                        runVerification(repaired.repairedClaim, true);
+                      }}
+                    >
+                      Verify repaired theorem
+                    </button>
                   </div>
                 )}
               </div>
@@ -356,14 +438,14 @@ export const App: React.FC = () => {
             <div className="empty-stage">
               <h2>Test a scientific claim with live code and math</h2>
               <p>
-                AxiomLab decomposes any scientific or mathematical statement — typed or uploaded as a paper screenshot
-                or handwritten equation — into atomic subclaims, executes live Python verification in the Gemini API
-                sandbox to hunt for counterexamples, grounds findings with Google Search, and synthesizes an interactive
-                simulation canvas you can manipulate directly.
+                AxiomLab decomposes any scientific or mathematical statement — typed, hand-drawn, or uploaded as a paper
+                screenshot — into atomic subclaims, executes live Python verification in the Gemini API sandbox to hunt
+                for counterexamples, grounds findings with Google Search, and synthesizes an interactive simulation
+                canvas with bifurcation sweeps and theorem repair.
               </p>
               <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
-                Pick one of the four presets on the left, attach an equation image, or enter your own hypothesis, then
-                press <strong>Verify &amp; simulate</strong>.
+                Pick one of the four presets on the left, draw or upload an equation, then press{' '}
+                <strong>Verify &amp; simulate</strong>.
               </p>
             </div>
           )}

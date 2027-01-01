@@ -312,6 +312,44 @@ In 2 crisp sentences, explain what physical/mathematical regime these exact para
   };
 }
 
+export async function repairScientificClaim(
+  claim: string,
+  counterexample: string,
+  summary: string
+): Promise<{ repairedClaim: string; rationale: string; model: string }> {
+  const ai = getClient();
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: FAST_MODEL,
+      contents: `A scientific/mathematical claim was refuted or found conditional.
+Original claim: "${claim}"
+Verification summary: "${summary}"
+Counterexample / boundary: "${counterexample}"
+
+Propose a tightly repaired, mathematically/scientifically accurate version of the claim that adds the exact domain restrictions or boundary conditions so it becomes strictly true.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            repairedClaim: { type: Type.STRING, description: 'The repaired, strictly true scientific claim in 1-2 crisp sentences' },
+            rationale: { type: Type.STRING, description: '1 sentence explaining what boundary condition fixed the counterexample' },
+          },
+          required: ['repairedClaim', 'rationale'],
+        },
+        temperature: 0.15,
+      },
+    })
+  );
+
+  const parsed = JSON.parse(response.text ?? '{}');
+  return {
+    repairedClaim: parsed.repairedClaim || claim,
+    rationale: parsed.rationale || 'Added boundary conditions.',
+    model: FAST_MODEL,
+  };
+}
+
 export async function synthesizeVerdictAudio(text: string): Promise<{ audioBase64: string; mimeType: string; model: string }> {
   const ai = getClient();
   const response = await withRetry(() =>

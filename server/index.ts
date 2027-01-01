@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
-import { verifyScientificClaim, analyzeRegimeShift, synthesizeVerdictAudio } from './gemini.js';
+import { verifyScientificClaim, analyzeRegimeShift, synthesizeVerdictAudio, repairScientificClaim } from './gemini.js';
 import type { VerificationResult } from './types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,6 +100,28 @@ app.post('/api/mutate', async (req, res) => {
     res.json(analysis);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Regime analysis failed';
+    res.status(502).json({ error: message });
+  }
+});
+
+app.post('/api/repair', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(ip)) {
+    res.status(429).json({ error: 'Rate limit exceeded.' });
+    return;
+  }
+  const claim = String(req.body?.claim ?? '').trim();
+  const counterexample = String(req.body?.counterexample ?? '').trim();
+  const summary = String(req.body?.summary ?? '').trim();
+  if (!claim) {
+    res.status(400).json({ error: 'Missing claim.' });
+    return;
+  }
+  try {
+    const repaired = await repairScientificClaim(claim, counterexample, summary);
+    res.json(repaired);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Claim repair failed';
     res.status(502).json({ error: message });
   }
 });
