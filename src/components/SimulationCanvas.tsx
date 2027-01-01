@@ -392,6 +392,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
             <div className="seg-toggle">
               <button
                 type="button"
+                title="Plot step-by-step state trajectory x_n over iterations"
                 className={viewMode === 'trajectory' ? 'active' : ''}
                 onClick={() => setViewMode('trajectory')}
               >
@@ -399,6 +400,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
               </button>
               <button
                 type="button"
+                title="Sweep the primary parameter across its full range to reveal period-doubling and chaos"
                 className={viewMode === 'bifurcation' ? 'active' : ''}
                 onClick={() => setViewMode('bifurcation')}
               >

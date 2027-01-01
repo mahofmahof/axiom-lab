@@ -231,11 +231,21 @@ export const App: React.FC = () => {
                 style={{ display: 'none' }}
                 onChange={(e) => handleFilePick(e.target.files?.[0])}
               />
-              <button type="button" className="secondary-btn" onClick={() => fileInputRef.current?.click()}>
+              <button
+                type="button"
+                className="secondary-btn"
+                title="Upload a paper screenshot, textbook photo, or PDF — Gemini extracts and verifies the claim"
+                onClick={() => fileInputRef.current?.click()}
+              >
                 <Upload size={14} />
                 <span>Attach image / PDF</span>
               </button>
-              <button type="button" className="secondary-btn" onClick={() => setShowSketch((v) => !v)}>
+              <button
+                type="button"
+                className="secondary-btn"
+                title="Open an inline sketchpad to hand-draw an equation or curve for Gemini Vision"
+                onClick={() => setShowSketch((v) => !v)}
+              >
                 <PenTool size={14} />
                 <span>Draw equation</span>
               </button>
@@ -274,20 +284,37 @@ export const App: React.FC = () => {
             </div>
 
             <div className="action-row">
-              <button type="button" className="primary-btn" disabled={loading} onClick={() => runVerification()}>
+              <button
+                type="button"
+                className="primary-btn"
+                title="Run parallel Gemini subclaim decomposition, live Python code execution, and Google Search grounding"
+                disabled={loading}
+                onClick={() => runVerification()}
+              >
                 {loading ? <RefreshCw size={16} /> : <Play size={16} />}
                 <span>{loading ? 'Running Gemini verification…' : 'Verify & simulate'}</span>
               </button>
 
               {result && (
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" className="secondary-btn" disabled={speaking} onClick={handleSpeak}>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    title="Synthesize a spoken research briefing of this verdict using Gemini 3.8 Flash TTS"
+                    disabled={speaking}
+                    onClick={handleSpeak}
+                  >
                     <Volume2 size={15} />
                     <span>{speaking ? 'Speaking…' : 'Listen'}</span>
                   </button>
-                  <button type="button" className="secondary-btn" onClick={() => downloadJupyterNotebook(result)}>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    title="Download a reproducible Jupyter Notebook (.ipynb) with Python verification code, subclaims, and citations"
+                    onClick={() => downloadJupyterNotebook(result)}
+                  >
                     <Download size={15} />
-                    <span>.ipynb</span>
+                    <span>Export .ipynb</span>
                   </button>
                 </div>
               )}
@@ -315,7 +342,13 @@ export const App: React.FC = () => {
 
                 {result.overallVerdict !== 'verified' && (
                   <div style={{ marginTop: 12 }}>
-                    <button type="button" className="secondary-btn" disabled={repairLoading} onClick={handleRepairClaim}>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      title="Ask Gemini to propose a mathematically accurate version of the claim that excludes the counterexample"
+                      disabled={repairLoading}
+                      onClick={handleRepairClaim}
+                    >
                       <Wrench size={14} />
                       <span>{repairLoading ? 'Drafting repaired theorem…' : 'Propose repaired theorem'}</span>
                     </button>
@@ -419,6 +452,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="secondary-btn"
+                  title="Ask Gemini to explain the physical or mathematical regime at your current slider values"
                   disabled={regimeLoading}
                   onClick={handleAnalyzeRegime}
                 >
