@@ -15,7 +15,20 @@ import {
   Wrench,
   Download,
 } from 'lucide-react';
-import type { VerificationResult, VerdictStatus, AttachmentPayload } from '../server/types';
+import type { VerificationResult, VerdictStatus, AttachmentPayload, SimulationSpec } from '../server/types';
+
+const PREVIEW_SIM: SimulationSpec = {
+  title: 'Logistic Map — Live Preview',
+  subtitle: 'Drag growth rate r across 3.0 → 3.57 or switch to Bifurcation sweep, then run Gemini verification on the left',
+  mode: 'discrete_map',
+  xLabel: 'Iteration (n)',
+  yLabel: 'Population x_n',
+  xRange: [0, 50],
+  initialX: 0.2,
+  steps: 50,
+  primaryExpr: 'r * x * (1 - x)',
+  parameters: [{ key: 'r', label: 'Growth rate', min: 1.5, max: 4.0, step: 0.02, defaultValue: 3.55 }],
+};
 import { CLAIM_PRESETS } from './presets';
 import { SimulationCanvas } from './components/SimulationCanvas';
 import { EquationSketchpad } from './components/EquationSketchpad';
@@ -60,7 +73,7 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VerificationResult | null>(null);
-  const [params, setParams] = useState<Record<string, number>>({});
+  const [params, setParams] = useState<Record<string, number>>({ r: 3.55 });
   const [regimeLoading, setRegimeLoading] = useState(false);
   const [regimeInsight, setRegimeInsight] = useState<{ regime: string; insight: string } | null>(null);
   const [repairLoading, setRepairLoading] = useState(false);
@@ -493,19 +506,11 @@ export const App: React.FC = () => {
               )}
             </>
           ) : (
-            <div className="empty-stage">
-              <h2>Test a scientific claim with live code and math</h2>
-              <p>
-                AxiomLab decomposes any scientific or mathematical statement — typed, hand-drawn, or uploaded as a paper
-                screenshot — into atomic subclaims, executes live Python verification in the Gemini API sandbox to hunt
-                for counterexamples, grounds findings with Google Search, and synthesizes an interactive simulation
-                canvas with bifurcation sweeps and theorem repair.
-              </p>
-              <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
-                Pick one of the four presets on the left, draw or upload an equation, then press{' '}
-                <strong>Verify &amp; simulate</strong>.
-              </p>
-            </div>
+            <SimulationCanvas
+              spec={PREVIEW_SIM}
+              params={params}
+              onParamChange={(k, v) => setParams((prev) => ({ ...prev, [k]: v }))}
+            />
           )}
         </section>
       </main>

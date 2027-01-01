@@ -63,7 +63,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     const plotH = H - padT - padB;
 
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#fbfcfd';
+    ctx.fillStyle = '#0d1526';
     ctx.fillRect(0, 0, W, H);
 
     const evalPrimary = compileSafeEvaluator(spec.primaryExpr, paramKeys);
@@ -109,10 +109,10 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       const toPxY = (y: number) => padT + plotH - ((y - yMin) / (yMax - yMin)) * plotH;
 
       // Grid
-      ctx.strokeStyle = '#e5e9f0';
+      ctx.strokeStyle = '#1e293b';
       ctx.lineWidth = 1;
       ctx.font = '11px "IBM Plex Mono", monospace';
-      ctx.fillStyle = '#6b7280';
+      ctx.fillStyle = '#94a3b8';
       for (let g = 0; g <= 4; g++) {
         const gy = padT + (plotH * g) / 4;
         ctx.beginPath();
@@ -133,7 +133,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       }
 
       // Axis labels
-      ctx.fillStyle = '#374151';
+      ctx.fillStyle = '#cbd5e1';
       ctx.font = '12px "IBM Plex Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${sweepParam.label} (${sweepParam.key})`, padL + plotW / 2, H - 8);
@@ -144,15 +144,15 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.restore();
 
       // Draw attractor dots
-      ctx.fillStyle = 'rgba(29, 78, 216, 0.45)';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
       for (const pt of pts) {
-        ctx.fillRect(toPxX(pt.p), toPxY(pt.y), 1.6, 1.6);
+        ctx.fillRect(toPxX(pt.p), toPxY(pt.y), 1.7, 1.7);
       }
 
       // Current slider vertical marker
       const curVal = params[sweepParam.key] ?? sweepParam.defaultValue;
       const cx = toPxX(curVal);
-      ctx.strokeStyle = '#be123c';
+      ctx.strokeStyle = '#fb7185';
       ctx.lineWidth = 1.6;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -160,7 +160,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.lineTo(cx, H - padB);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#be123c';
+      ctx.fillStyle = '#fb7185';
       ctx.font = '500 11px "IBM Plex Mono", monospace';
       ctx.textAlign = cx > W - 110 ? 'right' : 'left';
       ctx.fillText(`${sweepParam.key} = ${curVal.toFixed(2)}`, cx + (cx > W - 110 ? -6 : 6), padT + 14);
@@ -229,10 +229,10 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     const toPxY = (y: number) => padT + plotH - ((y - yMin) / (yMax - yMin)) * plotH;
 
     // Grid
-    ctx.strokeStyle = '#e5e9f0';
+    ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 1;
     ctx.font = '11px "IBM Plex Mono", monospace';
-    ctx.fillStyle = '#6b7280';
+    ctx.fillStyle = '#94a3b8';
 
     for (let g = 0; g <= 4; g++) {
       const gy = padT + (plotH * g) / 4;
@@ -267,7 +267,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.setLineDash([]);
     }
 
-    ctx.fillStyle = '#374151';
+    ctx.fillStyle = '#cbd5e1';
     ctx.font = '12px "IBM Plex Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(isDiscrete ? 'Iteration (n)' : spec.xLabel, padL + plotW / 2, H - 8);
@@ -301,7 +301,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.setLineDash([]);
     }
 
-    ctx.strokeStyle = '#1d4ed8';
+    ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = isDiscrete ? 2.0 : 2.4;
     ctx.beginPath();
     let started = false;
@@ -322,7 +322,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     ctx.stroke();
 
     if (isDiscrete) {
-      ctx.fillStyle = '#1d4ed8';
+      ctx.fillStyle = '#38bdf8';
       for (let i = 0; i < xs.length; i++) {
         if (!Number.isFinite(ys1[i])) continue;
         ctx.beginPath();
