@@ -16,7 +16,7 @@ const app = express();
 const PORT = Number(process.env.PORT || 8787);
 
 app.use(cors());
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // Simple in-memory LRU cache (max 40 claims) to protect free-tier quota
 const cache = new Map<string, VerificationResult>();
@@ -53,26 +53,29 @@ app.post('/api/verify', async (req, res) => {
   }
 
   const claim = String(req.body?.claim ?? '').trim();
+  const attachment = req.body?.attachment;
   const bypassCache = Boolean(req.body?.bypassCache);
-  if (claim.length < 8 || claim.length > 2000) {
-    res.status(400).json({ error: 'Please enter a scientific claim between 8 and 2,000 characters.' });
+  if (!attachment && (claim.length < 8 || claim.length > 2000)) {
+    res.status(400).json({ error: 'Please enter a scientific claim (8–2,000 chars) or attach an image/PDF.' });
     return;
   }
 
   const cacheKey = claim.toLowerCase();
-  if (!bypassCache && cache.has(cacheKey)) {
+  if (!attachment && !bypassCache && cache.has(cacheKey)) {
     const hit = cache.get(cacheKey)!;
     res.json({ ...hit, cached: true });
     return;
   }
 
   try {
-    const result = await verifyScientificClaim(claim);
-    if (cache.size >= MAX_CACHE) {
-      const oldest = cache.keys().next().value;
-      if (oldest) cache.delete(oldest);
+    const result = await verifyScientificClaim(claim, attachment);
+    if (!attachment) {
+      if (cache.size >= MAX_CACHE) {
+        const oldest = cache.keys().next().value;
+        if (oldest) cache.delete(oldest);
+      }
+      cache.set(cacheKey, result);
     }
-    cache.set(cacheKey, result);
     res.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Verification failed';

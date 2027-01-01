@@ -21,15 +21,16 @@ export interface SimulationParameter {
 export interface SimulationSpec {
   title: string;
   subtitle: string;
-  mode: 'curve' | 'phase' | 'bifurcation' | 'convergence';
+  mode: 'curve' | 'discrete_map' | 'phase' | 'convergence';
   xLabel: string;
   yLabel: string;
   xRange: [number, number];
-  /** Safe JS-evaluable math expression using x and parameter keys (e.g. "a * x * (1 - x)") */
+  /** For curve/convergence/phase: y = f(x). For discrete_map: x_{n+1} = f(x) starting from initialX */
   primaryExpr: string;
-  /** Optional secondary comparison curve (e.g. theoretical bound or claimed curve) */
   secondaryExpr?: string;
   secondaryLabel?: string;
+  initialX?: number;
+  steps?: number;
   parameters: SimulationParameter[];
   highlightX?: number;
   highlightLabel?: string;
@@ -42,8 +43,20 @@ export interface CodeExecutionTrace {
   outcome: string;
 }
 
+export interface GroundingCitation {
+  title: string;
+  uri: string;
+}
+
+export interface AttachmentPayload {
+  mimeType: string;
+  data: string; // base64 without data: prefix
+  name?: string;
+}
+
 export interface VerificationResult {
   claim: string;
+  extractedFromMedia?: boolean;
   domain: string;
   overallVerdict: VerdictStatus;
   confidence: number;
@@ -52,6 +65,7 @@ export interface VerificationResult {
   subclaims: AtomicSubclaim[];
   simulation: SimulationSpec;
   codeExecution?: CodeExecutionTrace;
+  citations: GroundingCitation[];
   modelsUsed: string[];
   latencyMs: number;
   cached: boolean;

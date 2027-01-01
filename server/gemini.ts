@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import type { VerificationResult, CodeExecutionTrace } from './types.js';
+import type { VerificationResult, CodeExecutionTrace, GroundingCitation, AttachmentPayload } from './types.js';
 
 const FAST_MODEL = 'gemini-3.5-flash-lite';
 const CODE_EXEC_MODEL = 'gemini-3.5-flash-lite';
@@ -33,6 +33,7 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
 const verificationSchema = {
   type: Type.OBJECT,
   properties: {
+    resolvedClaim: { type: Type.STRING, description: 'The exact scientific/mathematical claim being verified (extracted from image/PDF if provided)' },
     domain: { type: Type.STRING, description: 'Scientific discipline, e.g. Physics, Mathematics, Biology, Computer Science' },
     overallVerdict: { type: Type.STRING, enum: ['verified', 'refuted', 'conditional'] },
     confidence: { type: Type.NUMBER, description: '0 to 100' },
@@ -57,28 +58,31 @@ const verificationSchema = {
       properties: {
         title: { type: Type.STRING },
         subtitle: { type: Type.STRING },
-        mode: { type: Type.STRING, enum: ['curve', 'phase', 'bifurcation', 'convergence'] },
+        mode: {
+          type: Type.STRING,
+          enum: ['curve', 'discrete_map', 'phase', 'convergence'],
+          description: 'Use "discrete_map" for iterative recurrence/chaos/gradient descent (x_{n+1} = f(x)), otherwise "curve".',
+        },
         xLabel: { type: Type.STRING },
         yLabel: { type: Type.STRING },
         xMin: { type: Type.NUMBER },
         xMax: { type: Type.NUMBER },
+        initialX: { type: Type.NUMBER, description: 'For discrete_map only: starting value x_0 (e.g. 0.2 or 1.0)' },
+        steps: { type: Type.NUMBER, description: 'For discrete_map only: number of iterations (e.g. 50)' },
         primaryExpr: {
           type: Type.STRING,
-          description: 'Pure JavaScript math expression using x and parameter keys, plus Math.* functions (e.g. "Math.exp(-d * x) * Math.cos(w * x)"). Must evaluate to a finite number.',
+          description: 'Pure JS math expression in x and parameter keys plus Math.*. For discrete_map this is x_{n+1} = f(x), e.g. "r * x * (1 - x)" or "x - e * l * x".',
         },
-        secondaryExpr: {
-          type: Type.STRING,
-          description: 'Optional comparison curve expression using x and parameter keys, e.g. upper bound or claimed approximation',
-        },
+        secondaryExpr: { type: Type.STRING },
         secondaryLabel: { type: Type.STRING },
-        highlightX: { type: Type.NUMBER, description: 'Optional x value of a critical point or counterexample' },
+        highlightX: { type: Type.NUMBER },
         highlightLabel: { type: Type.STRING },
         parameters: {
           type: Type.ARRAY,
           items: {
             type: Type.OBJECT,
             properties: {
-              key: { type: Type.STRING, description: 'Single lowercase letter like a, b, r, d, w, k' },
+              key: { type: Type.STRING, description: 'Single lowercase letter like a, b, r, d, w, k, e, l' },
               label: { type: Type.STRING },
               min: { type: Type.NUMBER },
               max: { type: Type.NUMBER },
@@ -93,82 +97,130 @@ const verificationSchema = {
       required: ['title', 'subtitle', 'mode', 'xLabel', 'yLabel', 'xMin', 'xMax', 'primaryExpr', 'parameters'],
     },
   },
-  required: ['domain', 'overallVerdict', 'confidence', 'summary', 'subclaims', 'simulation'],
+  required: ['resolvedClaim', 'domain', 'overallVerdict', 'confidence', 'summary', 'subclaims', 'simulation'],
 };
 
-async function runCodeVerification(ai: GoogleGenAI, claim: string): Promise<{ trace?: CodeExecutionTrace; model: string }> {
+async function runCodeVerification(
+  ai: GoogleGenAI,
+  claim: string,
+  attachment?: AttachmentPayload
+): Promise<{ trace?: CodeExecutionTrace; model: string }> {
   const prompt = `You are a rigorous computational scientist. Write a concise Python script using only standard library + math/numpy/sympy (if available, fallback to math) to numerically or symbolically test this scientific claim and search for counterexamples or boundary regimes.
 
-Claim: "${claim}"
+Claim: "${claim || 'Extract the main scientific or mathematical claim from the attached image/document and verify it.'}"
 
 Execute the Python code and print concrete numeric results, edge cases, or a counterexample. Keep code under 25 lines.`;
 
-  for (const model of [CODE_EXEC_MODEL, FAST_MODEL]) {
-    try {
-      const response = await withRetry(() =>
-        ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            tools: [{ codeExecution: {} }],
-            ...(model === CODE_EXEC_MODEL ? { thinkingConfig: { thinkingBudget: 512 } } : {}),
-          },
-        })
-      );
-
-      const parts = response.candidates?.[0]?.content?.parts ?? [];
-      let code = '';
-      let output = '';
-      let outcome = 'OUTCOME_OK';
-
-      for (const p of parts) {
-        if (p.executableCode?.code) {
-          code += (code ? '\n' : '') + p.executableCode.code;
-        }
-        if (p.codeExecutionResult?.output) {
-          output += (output ? '\n' : '') + p.codeExecutionResult.output;
-          outcome = p.codeExecutionResult.outcome || outcome;
-        }
-      }
-
-      if (code || output) {
-        return {
-          trace: {
-            language: 'python',
-            code: code.trim(),
-            output: output.trim() || '(no stdout)',
-            outcome,
-          },
-          model,
-        };
-      }
-    } catch {
-      // Fallback to next model
-    }
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [{ text: prompt }];
+  if (attachment?.data && attachment?.mimeType) {
+    parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
   }
-  return { trace: undefined, model: FAST_MODEL };
+
+  try {
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: CODE_EXEC_MODEL,
+        contents: [{ role: 'user', parts }],
+        config: {
+          tools: [{ codeExecution: {} }],
+        },
+      })
+    );
+
+    const outParts = response.candidates?.[0]?.content?.parts ?? [];
+    let code = '';
+    let output = '';
+    let outcome = 'OUTCOME_OK';
+
+    for (const p of outParts) {
+      if (p.executableCode?.code) {
+        code += (code ? '\n' : '') + p.executableCode.code;
+      }
+      if (p.codeExecutionResult?.output) {
+        output += (output ? '\n' : '') + p.codeExecutionResult.output;
+        outcome = p.codeExecutionResult.outcome || outcome;
+      }
+    }
+
+    if (code || output) {
+      return {
+        trace: {
+          language: 'python',
+          code: code.trim(),
+          output: output.trim() || '(no stdout)',
+          outcome,
+        },
+        model: CODE_EXEC_MODEL,
+      };
+    }
+  } catch {
+    // Non-fatal
+  }
+  return { trace: undefined, model: CODE_EXEC_MODEL };
 }
 
-export async function verifyScientificClaim(claim: string): Promise<VerificationResult> {
+async function runLiteratureGrounding(ai: GoogleGenAI, claim: string): Promise<GroundingCitation[]> {
+  if (!claim || claim.length < 8) return [];
+  try {
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model: FAST_MODEL,
+        contents: `Find 2-3 authoritative scientific or mathematical references (arXiv, Wikipedia, textbooks, or peer-reviewed papers) relevant to this claim: "${claim}". Respond in one short sentence.`,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      })
+    );
+
+    const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+    const seen = new Set<string>();
+    const citations: GroundingCitation[] = [];
+    for (const ch of chunks) {
+      const uri = ch.web?.uri;
+      const title = ch.web?.title;
+      if (uri && title && !seen.has(uri)) {
+        seen.add(uri);
+        citations.push({ title, uri });
+      }
+      if (citations.length >= 4) break;
+    }
+    return citations;
+  } catch {
+    return [];
+  }
+}
+
+export async function verifyScientificClaim(
+  claim: string,
+  attachment?: AttachmentPayload
+): Promise<VerificationResult> {
   const started = Date.now();
   const ai = getClient();
-  const modelsUsed: string[] = [];
+  const modelsUsed: string[] = [FAST_MODEL];
 
-  // Run computational code execution in parallel with fast structural decomposition
-  const [codeResult, structuredResponse] = await Promise.all([
-    runCodeVerification(ai, claim),
+  const userParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    {
+      text: `Analyze this scientific or mathematical claim with extreme rigor.
+${attachment ? 'An image or PDF document is attached: extract any equation, figure, or claim from it and combine it with the user note below.' : ''}
+User claim / note: "${claim || '(Read directly from attached media)'}"
+
+Decompose into 3-4 atomic subclaims, evaluate each as verified, refuted, or conditional, and design an interactive 2D simulation:
+- If the claim is about an iterative map, recurrence, chaos, or gradient descent (e.g. logistic map x_{n+1} = r*x*(1-x), or gradient descent x_{n+1} = x - e*l*x), set mode = "discrete_map", set primaryExpr to the recurrence f(x), and set initialX and steps (e.g. 50).
+- Otherwise set mode = "curve" and primaryExpr to y = f(x).
+- Use ONLY variable x, your single-letter parameter keys, numbers, and standard Math.* functions. Never use loops or semicolons.`,
+    },
+  ];
+
+  if (attachment?.data && attachment?.mimeType) {
+    userParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+  }
+
+  const [codeResult, structuredResponse, citations] = await Promise.all([
+    runCodeVerification(ai, claim, attachment),
     withRetry(() =>
       ai.models.generateContent({
         model: FAST_MODEL,
-        contents: `Analyze this scientific or mathematical claim with extreme rigor.
-Decompose it into 3-4 atomic subclaims, evaluate each as verified, refuted, or conditional, and design an interactive 2D mathematical simulation (using clean JavaScript Math.* expressions in variable x and 2-3 tunable parameters) so a researcher can visually explore the phenomenon and see where it holds or breaks.
-
-Claim: "${claim}"
-
-Rules for simulation expressions:
-- Use ONLY variable x, your parameter keys (single lowercase letters like a, r, d, w, k), numbers, and standard Math.* functions (Math.sin, Math.cos, Math.exp, Math.log, Math.sqrt, Math.abs, Math.pow, Math.PI).
-- Never use loops, semicolons, or undefined variables.
-- Ensure xMin < xMax and parameters have sensible min < defaultValue < max.`,
+        contents: [{ role: 'user', parts: userParts }],
         config: {
           responseMimeType: 'application/json',
           responseSchema: verificationSchema,
@@ -176,18 +228,23 @@ Rules for simulation expressions:
         },
       })
     ),
+    runLiteratureGrounding(ai, claim),
   ]);
 
-  modelsUsed.push(FAST_MODEL);
   if (codeResult.trace && !modelsUsed.includes(codeResult.model)) {
     modelsUsed.push(codeResult.model);
   }
 
-  const rawText = structuredResponse.text ?? '{}';
-  const parsed = JSON.parse(rawText);
+  const parsed = JSON.parse(structuredResponse.text ?? '{}');
+  const resolvedClaim = parsed.resolvedClaim || claim;
+
+  // If claim came purely from an image/PDF, run quick literature grounding on the extracted claim
+  const finalCitations =
+    citations.length > 0 ? citations : await runLiteratureGrounding(ai, resolvedClaim);
 
   return {
-    claim,
+    claim: resolvedClaim,
+    extractedFromMedia: Boolean(attachment),
     domain: parsed.domain || 'General Science',
     overallVerdict: parsed.overallVerdict || 'conditional',
     confidence: Math.max(0, Math.min(100, Number(parsed.confidence ?? 80))),
@@ -204,6 +261,8 @@ Rules for simulation expressions:
         Number.isFinite(parsed.simulation?.xMin) ? parsed.simulation.xMin : 0,
         Number.isFinite(parsed.simulation?.xMax) ? parsed.simulation.xMax : 10,
       ],
+      initialX: Number.isFinite(parsed.simulation?.initialX) ? parsed.simulation.initialX : 0.2,
+      steps: Number.isFinite(parsed.simulation?.steps) ? Math.min(120, Math.max(15, parsed.simulation.steps)) : 50,
       primaryExpr: parsed.simulation?.primaryExpr || 'Math.sin(x)',
       secondaryExpr: parsed.simulation?.secondaryExpr || undefined,
       secondaryLabel: parsed.simulation?.secondaryLabel || undefined,
@@ -212,6 +271,7 @@ Rules for simulation expressions:
       highlightLabel: parsed.simulation?.highlightLabel || undefined,
     },
     codeExecution: codeResult.trace,
+    citations: finalCitations,
     modelsUsed,
     latencyMs: Date.now() - started,
     cached: false,
@@ -234,8 +294,8 @@ In 2 crisp sentences, explain what physical/mathematical regime these exact para
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            regime: { type: Type.STRING, description: 'Short 2-4 word regime name, e.g. Overdamped Decay or Chaotic Regime' },
-            insight: { type: Type.STRING, description: '2 crisp sentences explaining the behavior at these parameter values' },
+            regime: { type: Type.STRING },
+            insight: { type: Type.STRING },
           },
           required: ['regime', 'insight'],
         },

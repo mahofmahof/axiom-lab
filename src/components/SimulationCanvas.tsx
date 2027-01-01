@@ -11,7 +11,6 @@ const ALLOWED_EXPR = /^[0-9a-zA-Z_+\-*/().,\s]+$/;
 
 function compileSafeEvaluator(expr: string, paramKeys: string[]): ((x: number, p: Record<string, number>) => number) | null {
   if (!expr || !ALLOWED_EXPR.test(expr)) return null;
-  // Block dangerous identifiers
   if (/\b(window|document|globalThis|process|fetch|eval|Function|constructor|prototype|__proto__)\b/.test(expr)) {
     return null;
   }
@@ -30,8 +29,10 @@ function compileSafeEvaluator(expr: string, paramKeys: string[]): ((x: number, p
 export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [seriesCache, setSeriesCache] = useState<{ xs: number[]; ys: number[] }>({ xs: [], ys: [] });
 
   const paramKeys = spec.parameters.map((p) => p.key);
+  const isDiscrete = spec.mode === 'discrete_map';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -58,33 +59,54 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     ctx.fillStyle = '#fbfcfd';
     ctx.fillRect(0, 0, W, H);
 
-    const [xMin, xMax] = spec.xRange[0] < spec.xRange[1] ? spec.xRange : [0, 10];
     const evalPrimary = compileSafeEvaluator(spec.primaryExpr, paramKeys);
     const evalSecondary = spec.secondaryExpr ? compileSafeEvaluator(spec.secondaryExpr, paramKeys) : null;
 
-    const N = 320;
+    let xMin = spec.xRange[0] < spec.xRange[1] ? spec.xRange[0] : 0;
+    let xMax = spec.xRange[0] < spec.xRange[1] ? spec.xRange[1] : 10;
     const xs: number[] = [];
     const ys1: number[] = [];
     const ys2: number[] = [];
     let yMin = Infinity;
     let yMax = -Infinity;
 
-    for (let i = 0; i <= N; i++) {
-      const x = xMin + ((xMax - xMin) * i) / N;
-      xs.push(x);
-      const y1 = evalPrimary ? evalPrimary(x, params) : NaN;
-      const y2 = evalSecondary ? evalSecondary(x, params) : NaN;
-      ys1.push(y1);
-      ys2.push(y2);
-      if (Number.isFinite(y1) && Math.abs(y1) < 1e6) {
-        yMin = Math.min(yMin, y1);
-        yMax = Math.max(yMax, y1);
+    if (isDiscrete && evalPrimary) {
+      const totalSteps = spec.steps ?? 50;
+      xMin = 0;
+      xMax = totalSteps;
+      let curr = Number.isFinite(spec.initialX) ? (spec.initialX as number) : 0.2;
+      for (let n = 0; n <= totalSteps; n++) {
+        xs.push(n);
+        ys1.push(curr);
+        ys2.push(NaN);
+        if (Number.isFinite(curr) && Math.abs(curr) < 1e6) {
+          yMin = Math.min(yMin, curr);
+          yMax = Math.max(yMax, curr);
+        }
+        const next = evalPrimary(curr, params);
+        curr = Number.isFinite(next) && Math.abs(next) < 1e6 ? next : NaN;
       }
-      if (Number.isFinite(y2) && Math.abs(y2) < 1e6) {
-        yMin = Math.min(yMin, y2);
-        yMax = Math.max(yMax, y2);
+    } else {
+      const N = 320;
+      for (let i = 0; i <= N; i++) {
+        const x = xMin + ((xMax - xMin) * i) / N;
+        xs.push(x);
+        const y1 = evalPrimary ? evalPrimary(x, params) : NaN;
+        const y2 = evalSecondary ? evalSecondary(x, params) : NaN;
+        ys1.push(y1);
+        ys2.push(y2);
+        if (Number.isFinite(y1) && Math.abs(y1) < 1e6) {
+          yMin = Math.min(yMin, y1);
+          yMax = Math.max(yMax, y1);
+        }
+        if (Number.isFinite(y2) && Math.abs(y2) < 1e6) {
+          yMin = Math.min(yMin, y2);
+          yMax = Math.max(yMax, y2);
+        }
       }
     }
+
+    setSeriesCache({ xs, ys: ys1 });
 
     if (!Number.isFinite(yMin) || !Number.isFinite(yMax) || yMin === yMax) {
       yMin = -1;
@@ -98,7 +120,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     const toPxX = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
     const toPxY = (y: number) => padT + plotH - ((y - yMin) / (yMax - yMin)) * plotH;
 
-    // Grid lines
+    // Grid
     ctx.strokeStyle = '#e5e9f0';
     ctx.lineWidth = 1;
     ctx.font = '11px "IBM Plex Mono", monospace';
@@ -123,10 +145,9 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.stroke();
       const val = xMin + ((xMax - xMin) * g) / 5;
       ctx.textAlign = 'center';
-      ctx.fillText(val.toFixed(1), gx, H - padB + 16);
+      ctx.fillText(isDiscrete ? String(Math.round(val)) : val.toFixed(1), gx, H - padB + 16);
     }
 
-    // Zero axis if visible
     if (yMin < 0 && yMax > 0) {
       const zy = toPxY(0);
       ctx.strokeStyle = '#94a3b8';
@@ -142,21 +163,21 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     ctx.fillStyle = '#374151';
     ctx.font = '12px "IBM Plex Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(spec.xLabel, padL + plotW / 2, H - 8);
+    ctx.fillText(isDiscrete ? 'Iteration (n)' : spec.xLabel, padL + plotW / 2, H - 8);
     ctx.save();
     ctx.translate(15, padT + plotH / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText(spec.yLabel, 0, 0);
+    ctx.fillText(isDiscrete ? 'State x_n' : spec.yLabel, 0, 0);
     ctx.restore();
 
-    // Secondary curve (dashed slate/amber)
-    if (evalSecondary) {
+    // Secondary curve
+    if (!isDiscrete && evalSecondary) {
       ctx.strokeStyle = '#b45309';
       ctx.lineWidth = 1.75;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
       let started = false;
-      for (let i = 0; i <= N; i++) {
+      for (let i = 0; i < xs.length; i++) {
         if (!Number.isFinite(ys2[i])) {
           started = false;
           continue;
@@ -174,12 +195,12 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       ctx.setLineDash([]);
     }
 
-    // Primary curve (cobalt)
+    // Primary curve / trajectory
     ctx.strokeStyle = '#1d4ed8';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = isDiscrete ? 2.0 : 2.4;
     ctx.beginPath();
     let started = false;
-    for (let i = 0; i <= N; i++) {
+    for (let i = 0; i < xs.length; i++) {
       if (!Number.isFinite(ys1[i])) {
         started = false;
         continue;
@@ -195,8 +216,19 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
     }
     ctx.stroke();
 
-    // Highlight critical / counterexample point
-    if (typeof spec.highlightX === 'number' && spec.highlightX >= xMin && spec.highlightX <= xMax && evalPrimary) {
+    // Plot discrete points for iterative maps
+    if (isDiscrete) {
+      ctx.fillStyle = '#1d4ed8';
+      for (let i = 0; i < xs.length; i++) {
+        if (!Number.isFinite(ys1[i])) continue;
+        ctx.beginPath();
+        ctx.arc(toPxX(xs[i]), toPxY(ys1[i]), 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Highlight critical point for continuous curves
+    if (!isDiscrete && typeof spec.highlightX === 'number' && spec.highlightX >= xMin && spec.highlightX <= xMax && evalPrimary) {
       const hy = evalPrimary(spec.highlightX, params);
       if (Number.isFinite(hy)) {
         const hxPx = toPxX(spec.highlightX);
@@ -222,11 +254,11 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
         }
       }
     }
-  }, [spec, params]);
+  }, [spec, params, isDiscrete]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || seriesCache.xs.length === 0) return;
     const rect = canvas.getBoundingClientRect();
     const padL = 54;
     const padR = 24;
@@ -236,10 +268,9 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
       setHoverPoint(null);
       return;
     }
-    const [xMin, xMax] = spec.xRange[0] < spec.xRange[1] ? spec.xRange : [0, 10];
-    const x = xMin + relX * (xMax - xMin);
-    const ev = compileSafeEvaluator(spec.primaryExpr, paramKeys);
-    const y = ev ? ev(x, params) : NaN;
+    const idx = Math.min(seriesCache.xs.length - 1, Math.max(0, Math.round(relX * (seriesCache.xs.length - 1))));
+    const x = seriesCache.xs[idx];
+    const y = seriesCache.ys[idx];
     if (Number.isFinite(y)) setHoverPoint({ x, y });
   };
 
@@ -251,7 +282,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
           <p className="canvas-sub">{spec.subtitle}</p>
         </div>
         <div className="font-mono" style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-          f(x) = {spec.primaryExpr}
+          {isDiscrete ? `x_{n+1} = ${spec.primaryExpr}` : `f(x) = ${spec.primaryExpr}`}
         </div>
       </div>
 
@@ -259,7 +290,7 @@ export const SimulationCanvas: React.FC<Props> = ({ spec, params, onParamChange 
         <canvas ref={canvasRef} onMouseMove={handleMouseMove} onMouseLeave={() => setHoverPoint(null)} />
         {hoverPoint && (
           <div className="readout-chip">
-            x = {hoverPoint.x.toFixed(3)} &nbsp;|&nbsp; y = {hoverPoint.y.toFixed(3)}
+            {isDiscrete ? `n = ${Math.round(hoverPoint.x)}` : `x = ${hoverPoint.x.toFixed(3)}`} &nbsp;|&nbsp; y = {hoverPoint.y.toFixed(4)}
           </div>
         )}
       </div>

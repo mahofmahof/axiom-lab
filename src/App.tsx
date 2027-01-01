@@ -1,6 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Play, Volume2, RefreshCw, Terminal, CheckCircle2, XCircle, AlertTriangle, Sliders } from 'lucide-react';
-import type { VerificationResult, VerdictStatus } from '../server/types';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Play,
+  Volume2,
+  RefreshCw,
+  Terminal,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Sliders,
+  Upload,
+  ExternalLink,
+  X,
+} from 'lucide-react';
+import type { VerificationResult, VerdictStatus, AttachmentPayload } from '../server/types';
 import { CLAIM_PRESETS } from './presets';
 import { SimulationCanvas } from './components/SimulationCanvas';
 
@@ -38,6 +50,7 @@ function pcmBase64ToWavUrl(base64: string, sampleRate = 24000): string {
 
 export const App: React.FC = () => {
   const [claim, setClaim] = useState(CLAIM_PRESETS[0].claim);
+  const [attachment, setAttachment] = useState<AttachmentPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VerificationResult | null>(null);
@@ -46,6 +59,7 @@ export const App: React.FC = () => {
   const [regimeInsight, setRegimeInsight] = useState<{ regime: string; insight: string } | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const [apiReady, setApiReady] = useState<boolean | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     fetch('/api/health')
@@ -54,10 +68,31 @@ export const App: React.FC = () => {
       .catch(() => setApiReady(false));
   }, []);
 
-  const runVerification = async (targetClaim?: string) => {
+  const handleFilePick = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Attachment must be under 5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      setAttachment({
+        mimeType: file.type || 'image/png',
+        data: base64,
+        name: file.name,
+      });
+      setError(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const runVerification = async (targetClaim?: string, clearMedia = false) => {
     const text = (targetClaim ?? claim).trim();
-    if (text.length < 8) {
-      setError('Enter a scientific or mathematical claim (at least 8 characters).');
+    const mediaToSend = clearMedia ? null : attachment;
+    if (!mediaToSend && text.length < 8) {
+      setError('Enter a scientific claim (at least 8 characters) or attach an equation image/PDF.');
       return;
     }
     setLoading(true);
@@ -67,7 +102,7 @@ export const App: React.FC = () => {
       const res = await fetch('/api/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ claim: text }),
+        body: JSON.stringify({ claim: text, attachment: mediaToSend || undefined }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Verification request failed.');
@@ -153,8 +188,30 @@ export const App: React.FC = () => {
               className="claim-input"
               value={claim}
               onChange={(e) => setClaim(e.target.value)}
-              placeholder="Paste a theorem, physics statement, or paper claim..."
+              placeholder="Paste a theorem, physics statement, or attach a paper screenshot / handwritten equation..."
             />
+
+            <div className="upload-row">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,application/pdf"
+                style={{ display: 'none' }}
+                onChange={(e) => handleFilePick(e.target.files?.[0])}
+              />
+              <button type="button" className="secondary-btn" onClick={() => fileInputRef.current?.click()}>
+                <Upload size={14} />
+                <span>Attach equation image or PDF</span>
+              </button>
+              {attachment && (
+                <span className="attachment-chip">
+                  <span>{attachment.name || attachment.mimeType}</span>
+                  <button type="button" className="icon-clear" onClick={() => setAttachment(null)} aria-label="Remove attachment">
+                    <X size={13} />
+                  </button>
+                </span>
+              )}
+            </div>
 
             <div className="preset-row">
               {CLAIM_PRESETS.map((p) => (
@@ -163,8 +220,9 @@ export const App: React.FC = () => {
                   type="button"
                   className="preset-btn"
                   onClick={() => {
+                    setAttachment(null);
                     setClaim(p.claim);
-                    runVerification(p.claim);
+                    runVerification(p.claim, true);
                   }}
                 >
                   {p.label}
@@ -174,7 +232,7 @@ export const App: React.FC = () => {
 
             <div className="action-row">
               <button type="button" className="primary-btn" disabled={loading} onClick={() => runVerification()}>
-                {loading ? <RefreshCw size={16} className="spin" /> : <Play size={16} />}
+                {loading ? <RefreshCw size={16} /> : <Play size={16} />}
                 <span>{loading ? 'Running Gemini verification…' : 'Verify & simulate'}</span>
               </button>
 
@@ -245,6 +303,20 @@ export const App: React.FC = () => {
                   <div className="code-output">{result.codeExecution.output}</div>
                 </div>
               )}
+
+              {result.citations && result.citations.length > 0 && (
+                <div>
+                  <h2 className="section-title">Grounded literature sources</h2>
+                  <div className="citation-list">
+                    {result.citations.map((c) => (
+                      <a key={c.uri} href={c.uri} target="_blank" rel="noreferrer" className="citation-link">
+                        <ExternalLink size={13} />
+                        <span>{c.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </section>
@@ -284,13 +356,14 @@ export const App: React.FC = () => {
             <div className="empty-stage">
               <h2>Test a scientific claim with live code and math</h2>
               <p>
-                AxiomLab decomposes any scientific or mathematical statement into atomic subclaims, executes live Python
-                verification in the Gemini API sandbox to hunt for counterexamples, and synthesizes an interactive
+                AxiomLab decomposes any scientific or mathematical statement — typed or uploaded as a paper screenshot
+                or handwritten equation — into atomic subclaims, executes live Python verification in the Gemini API
+                sandbox to hunt for counterexamples, grounds findings with Google Search, and synthesizes an interactive
                 simulation canvas you can manipulate directly.
               </p>
               <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
-                Pick one of the four presets on the left or enter your own hypothesis, then press{' '}
-                <strong>Verify &amp; simulate</strong>.
+                Pick one of the four presets on the left, attach an equation image, or enter your own hypothesis, then
+                press <strong>Verify &amp; simulate</strong>.
               </p>
             </div>
           )}
