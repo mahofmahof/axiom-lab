@@ -69,7 +69,7 @@ body {
 
 .brand-name {
   font-family: 'Newsreader', Georgia, serif;
-  font-size: 1.45rem;
+  font-size: 1.75rem;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -77,20 +77,20 @@ body {
 }
 
 .brand-sub {
-  font-size: 0.85rem;
-  color: var(--ink-muted);
+  font-size: 1.02rem;
+  color: var(--ink-secondary);
 }
 
 .brand-desc {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--ink-secondary);
+  margin: 2px 0 0;
+  font-size: 0.92rem;
+  color: var(--ink-muted);
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -98,8 +98,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.76rem;
-  color: var(--ink-muted);
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
   padding-right: 6px;
 }
 
